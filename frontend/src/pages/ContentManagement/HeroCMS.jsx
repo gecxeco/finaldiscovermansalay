@@ -15,25 +15,31 @@ const HeroCMS = () => {
   const [loading, setLoading] = useState(false);
 
   // Fetch hero data
-  const fetchHero = async () => {
-    try {
-      const res = await fetch(HERO_API);
-      if (!res.ok) throw new Error('Failed to fetch hero data');
-      const data = await res.json();
-      setTitle(data.title || '');
-      setSubtitle(data.subtitle || '');
-      if (data.media_path) {
-        setPreview(`${UPLOADS_BASE}${data.media_path}?t=${Date.now()}`);
-        setMediaType(data.media_type);
-      } else {
-        setPreview('');
-        setMediaType('');
-      }
-    } catch (err) {
-      toast.error('Failed to load hero data.');
-      console.error(err);
+ const fetchHero = async () => {
+  try {
+    const res = await fetch(HERO_API);
+    if (!res.ok) throw new Error('Failed to fetch hero data');
+    const data = await res.json();
+
+    setTitle(data.title || '');
+    setSubtitle(data.subtitle || '');
+
+    if (data.media_path) {
+      // ✅ Ensure proper base path
+      const mediaUrl = data.media_path.startsWith('/uploads')
+        ? `${API_BASE}${data.media_path}?t=${Date.now()}`
+        : `${UPLOADS_BASE}/${data.media_path}?t=${Date.now()}`;
+      setPreview(mediaUrl);
+      setMediaType(data.media_type);
+    } else {
+      setPreview('');
+      setMediaType('');
     }
-  };
+  } catch (err) {
+    toast.error('Failed to load hero data.');
+    console.error(err);
+  }
+};
 
   useEffect(() => {
     fetchHero();
