@@ -53,7 +53,7 @@ router.patch('/', upload.single('media'), async (req, res) => {
     let media_path;
 
     if (req.file) {
-      media_path = `uploads/home-background/${req.file.filename}`;
+      media_path = `/uploads/home-background/${req.file.filename}`;
       media_type = req.file.mimetype.startsWith('video/') ? 'video' : 'image';
 
       // Delete old media file if different

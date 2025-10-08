@@ -25,16 +25,14 @@ const HeroCMS = () => {
     setSubtitle(data.subtitle || '');
 
     if (data.media_path) {
-      // ✅ Ensure proper base path
-      const mediaUrl = data.media_path.startsWith('/uploads')
-        ? `${API_BASE}${data.media_path}?t=${Date.now()}`
-        : `${UPLOADS_BASE}/${data.media_path}?t=${Date.now()}`;
-      setPreview(mediaUrl);
-      setMediaType(data.media_type);
-    } else {
-      setPreview('');
-      setMediaType('');
-    }
+  const mediaUrl = `${API_BASE}${data.media_path}?t=${Date.now()}`;
+  setPreview(mediaUrl);
+  setMediaType(data.media_type);
+} else {
+  setPreview('');
+  setMediaType('');
+}
+
   } catch (err) {
     toast.error('Failed to load hero data.');
     console.error(err);
