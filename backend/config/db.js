@@ -12,7 +12,7 @@ try {
 
 let pool = null;
 
-const DEFAULT_DB_NAME = 'discovermansalay';
+const DEFAULT_DB_NAME = 'finaldiscovermansalay';
 const DEFAULT_CONN_LIMIT = 10;
 
 async function createPoolFromDatabaseUrl(databaseUrl) {
