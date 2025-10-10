@@ -3,6 +3,7 @@ const express = require("express");
 const cors = require("cors");
 const dotenv = require("dotenv");
 const path = require("path");
+const fs = require("fs");
 
 // Load environment variables
 dotenv.config({ path: path.join(__dirname, ".env") });
@@ -16,6 +17,12 @@ app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
+// Simple request logger for debugging (lightweight)
+app.use((req, res, next) => {
+  console.info(`${new Date().toISOString()} - ${req.method} ${req.originalUrl}`);
+  next();
+});
+
 // Connect to MySQL (Railway or local)
 (async () => {
   try {
@@ -26,8 +33,90 @@ app.use(express.urlencoded({ extended: true }));
   }
 })();
 
+// ------------------
+// Uploads static serving (robust)
+// ------------------
+// Try several candidate upload folders and pick the one that exists.
+// If none exists, create `__dirname/uploads` so static serving works.
+const candidateFolders = [
+  path.join(__dirname, "uploads"),         // typical: backend/uploads
+  path.join(__dirname, "..", "uploads"),   // sometimes at repo root /uploads
+  path.join(process.cwd(), "uploads"),     // current working directory fallback
+];
+
+let uploadsFolder = candidateFolders.find((p) => {
+  try { return fs.existsSync(p) && fs.statSync(p).isDirectory(); }
+  catch (e) { return false; }
+});
+
+// If none exists, create the default one at __dirname/uploads
+if (!uploadsFolder) {
+  uploadsFolder = path.join(__dirname, "uploads");
+  try {
+    fs.mkdirSync(uploadsFolder, { recursive: true });
+    console.log(`ℹ️ Created uploads folder at ${uploadsFolder}`);
+  } catch (err) {
+    console.warn(`⚠️ Could not create uploads folder at ${uploadsFolder}:`, err.message);
+  }
+} else {
+  console.log(`ℹ️ Serving uploads from ${uploadsFolder}`);
+}
+
+// Set headers (CORS already enabled globally but ensure caching)
+app.use("/uploads", express.static(uploadsFolder, {
+  extensions: ['jpg','jpeg','png','webp','gif','mp4'],
+  setHeaders: (res, filePath) => {
+    // Let browser and any CDN cache for a short while — change as needed
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    // Express static will set Content-Type automatically; CORS is handled globally by cors()
+  }
+}));
+
+// ------------------
+// Debug endpoints
+// ------------------
+app.get("/debug/list-uploads", (req, res) => {
+  const inspect = (folder) => {
+    try {
+      const exists = fs.existsSync(folder);
+      const files = exists ? fs.readdirSync(folder, { withFileTypes: true })
+        .map(d => ({ name: d.name, isDir: d.isDirectory() })) : [];
+      return { folder, exists, filesCount: files.length, files: files.slice(0, 200) };
+    } catch (err) {
+      return { folder, error: String(err) };
+    }
+  };
+
+  const specificPath = path.join(uploadsFolder, 'top_destinations', 'sidell-kite-and-beach-resort.jpeg');
+  const specificExists = fs.existsSync(specificPath);
+
+  res.json({
+    message: "Uploads debug",
+    uploadsRoot: uploadsFolder,
+    checkedCandidates: candidateFolders.map(inspect),
+    specificCheck: { path: specificPath, exists: specificExists },
+  });
+});
+
+// Check arbitrary path inside uploads (useful: ?path=top_destinations/some.jpg)
+app.get("/debug/check-file", (req, res) => {
+  const p = req.query.path;
+  if (!p) {
+    return res.status(400).json({ ok: false, error: "Provide ?path=<relative/path/inside/uploads>" });
+  }
+  // prevent path traversal
+  const safePath = path.normalize(p).replace(/^(\.\.(\/|\\|$))+/, '');
+  const filePath = path.join(uploadsFolder, safePath);
+  const exists = fs.existsSync(filePath);
+  let size = null;
+  try { size = exists ? fs.statSync(filePath).size : null; } catch (e) {}
+  res.json({ ok: true, requested: p, safePath, filePath, exists, size });
+});
+
+// ------------------
 // --- ROUTE MOUNTS --- //
 // Each service is modular and mounted under its own route prefix
+// (Keep mounts after static serving so /uploads is not intercepted)
 
 // Admin service
 try {
@@ -95,9 +184,6 @@ try {
   console.warn("⚠️ Skipping user-service routes:", err.message);
 }
 
-// --- FILES UPLOADS SERVE STATIC --- //
-app.use("/uploads", express.static(path.join(__dirname, "uploads")));
-
 // --- ROOT ENDPOINT --- //
 app.get("/", (req, res) => {
   res.json({
@@ -111,6 +197,17 @@ app.get("/", (req, res) => {
       "/api/user",
     ],
   });
+});
+
+// 404 handler for unknown API routes (after mounts)
+app.use((req, res, next) => {
+  res.status(404).json({ ok: false, error: "Not Found", path: req.originalUrl });
+});
+
+// Generic error handler
+app.use((err, req, res, next) => {
+  console.error("Unhandled error:", err);
+  res.status(500).json({ ok: false, error: err.message || "Internal Server Error" });
 });
 
 // --- SERVER LISTEN --- //
