@@ -8,30 +8,34 @@ import 'swiper/css/effect-coverflow';
 import { format } from 'date-fns';
 import axios from 'axios';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
-// Match your CMS server mounting from server.js (/api/cms/highlight)
-const API_URL = `${API_BASE_URL}/api/cms/highlight`;
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+// Router mount is /api/cms/highlight, actual events resource is /highlight-events
+const API_ROOT = `${API_BASE_URL}/api/cms/highlight`;
+const EVENTS_ENDPOINT = `${API_ROOT}/highlight-events`;
 const UPLOADS_BASE = `${API_BASE_URL}/uploads/highlightevents/`;
 
 const HighlightEvents = () => {
   const swiperRef = useRef(null);
   const [events, setEvents] = useState([]);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [loading, setLoading] = useState(true);
 
   const fetchEvents = async () => {
+    setLoading(true);
     try {
-      const res = await axios.get(API_URL);
+      const res = await axios.get(EVENTS_ENDPOINT);
       const data = Array.isArray(res.data) ? res.data : [];
       setEvents(data);
       setActiveIndex(0);
       // ensure swiper (if present) snaps to first slide
       if (swiperRef.current && typeof swiperRef.current.slideTo === 'function') {
-        // when loop:true, slideTo may need offset; keep it simple:
         swiperRef.current.slideTo(0);
       }
     } catch (err) {
       console.error('Failed to fetch events', err);
       setEvents([]);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -71,7 +75,8 @@ const HighlightEvents = () => {
     return { start, end };
   };
 
-  if (events.length === 0) return <p>Loading highlight events...</p>;
+  if (loading) return <p>Loading highlight events...</p>;
+  if (!loading && events.length === 0) return <p>No highlight events yet.</p>;
 
   // clamp activeIndex just in case
   const clampedIndex = Math.min(Math.max(activeIndex, 0), events.length - 1);
@@ -132,19 +137,25 @@ const HighlightEvents = () => {
             const src =
               event.image_url && event.image_url.startsWith('http')
                 ? event.image_url
-                : `${UPLOADS_BASE}${event.image_url ?? ''}`;
+                : event.image_url
+                ? `${UPLOADS_BASE}${event.image_url}`
+                : '';
 
             return (
               <SwiperSlide key={key}>
-                <img
-                  src={src}
-                  alt={event.title ?? `event-${index}`}
-                  onError={(e) => {
-                    // graceful fallback: hide broken image
-                    e.currentTarget.style.display = 'none';
-                  }}
-                  loading="lazy"
-                />
+                {src ? (
+                  <img
+                    src={src}
+                    alt={event.title ?? `event-${index}`}
+                    onError={(e) => {
+                      // graceful fallback: hide broken image
+                      e.currentTarget.style.display = 'none';
+                    }}
+                    loading="lazy"
+                  />
+                ) : (
+                  <div style={{ width: '100%', height: 200, background: '#eee' }} />
+                )}
               </SwiperSlide>
             );
           })}

@@ -4,17 +4,16 @@ import axios from 'axios';
 import { DateRange } from 'react-date-range';
 import { format } from 'date-fns';
 import Cropper from 'react-easy-crop';
-import getCroppedImg from './cropImageUtil'; // ensure this util returns a Blob
+import getCroppedImg from './cropImageUtil'; // must return a Blob
 import { toast } from 'react-toastify';
 import 'react-date-range/dist/styles.css';
 import 'react-date-range/dist/theme/default.css';
 import 'react-toastify/dist/ReactToastify.css';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
-
-// NOTE: I set API_URL to match your server mounting at /api/cms/highlight
-// Adjust if your backend exposes a different path.
-const API_URL = `${API_BASE_URL}/api/cms/highlight`;
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+// NOTE: router mount is /api/cms/highlight, actual resource path is /highlight-events
+const API_ROOT = `${API_BASE_URL}/api/cms/highlight`;
+const EVENTS_ENDPOINT = `${API_ROOT}/highlight-events`;
 const UPLOADS_BASE = `${API_BASE_URL}/uploads/highlightevents/`;
 
 const HighlightEventsCMS = () => {
@@ -29,17 +28,15 @@ const HighlightEventsCMS = () => {
   const [editId, setEditId] = useState(null);
   const [showModal, setShowModal] = useState(false);
 
-  const [imageSrc, setImageSrc] = useState(null); // data URL or remote URL
+  const [imageSrc, setImageSrc] = useState(null);
   const [crop, setCrop] = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
   const [croppedAreaPixels, setCroppedAreaPixels] = useState(null);
   const [croppedImageFile, setCroppedImageFile] = useState(null);
 
-  // fetch events
   const fetchEvents = async () => {
     try {
-      const res = await axios.get(API_URL);
-      // assume res.data is array
+      const res = await axios.get(EVENTS_ENDPOINT);
       setEvents(Array.isArray(res.data) ? res.data : []);
     } catch (e) {
       console.error('Failed to fetch events', e);
@@ -52,43 +49,34 @@ const HighlightEventsCMS = () => {
     fetchEvents();
   }, []);
 
-  // Helper: parse date-range strings robustly (handles "MMM d - MMM d" or "YYYY-MM-DD - YYYY-MM-DD")
   const parseDateRangeString = (rangeStr) => {
     if (!rangeStr || typeof rangeStr !== 'string') {
       const now = new Date();
       return { startDate: now, endDate: now, key: 'selection' };
     }
-
-    // common patterns:
-    // "MMM d - MMM d" (no year) OR "YYYY-MM-DD - YYYY-MM-DD" OR "MMM d, yyyy - MMM d, yyyy"
     const parts = rangeStr.split(' - ').map((s) => s.trim());
     const nowYear = new Date().getFullYear();
 
- const parseCandidate = (s) => {
-  const d = new Date(s);
-  if (!isNaN(d)) return d;
-
-  try {
-    const d2 = new Date(`${s} ${nowYear}`);
-    if (!isNaN(d2)) return d2;
-  } catch {
-    // ignored: invalid date format
-  }
-
-  return new Date();
-};
-
+    const parseCandidate = (s) => {
+      const d = new Date(s);
+      if (!isNaN(d)) return d;
+      try {
+        const d2 = new Date(`${s} ${nowYear}`);
+        if (!isNaN(d2)) return d2;
+      } catch {
+        // ignored
+      }
+      return new Date();
+    };
 
     const start = parseCandidate(parts[0]);
     const end = parts[1] ? parseCandidate(parts[1]) : start;
     return { startDate: start, endDate: end, key: 'selection' };
   };
 
-  // open modal for add or edit
   const openModal = (event = null) => {
     if (event) {
       setEditId(event.id ?? event._id ?? null);
-      // parse date_range safely
       const dateRangeObj = parseDateRangeString(event.date_range);
       setForm({
         title: event.title ?? '',
@@ -98,9 +86,7 @@ const HighlightEventsCMS = () => {
         image: null,
       });
 
-      // if event.image_url exists, show remote image URL for cropping preview
       if (event.image_url) {
-        // if image_url already contains full URL, don't prefix
         const remote = event.image_url.startsWith('http')
           ? event.image_url
           : `${UPLOADS_BASE}${event.image_url}`;
@@ -108,7 +94,6 @@ const HighlightEventsCMS = () => {
       } else {
         setImageSrc(null);
       }
-
       setCroppedImageFile(null);
     } else {
       setEditId(null);
@@ -122,7 +107,6 @@ const HighlightEventsCMS = () => {
       setImageSrc(null);
       setCroppedImageFile(null);
     }
-
     setCrop({ x: 0, y: 0 });
     setZoom(1);
     setShowModal(true);
@@ -144,7 +128,6 @@ const HighlightEventsCMS = () => {
     setZoom(1);
   };
 
-  // read file to dataURL
   const readFile = (file) =>
     new Promise((resolve, reject) => {
       if (!file) return resolve(null);
@@ -154,7 +137,6 @@ const HighlightEventsCMS = () => {
       reader.readAsDataURL(file);
     });
 
-  // handle form changes (works for inputs + textarea + file)
   const handleChange = async (e) => {
     const { name, value, files } = e.target;
     if (name === 'image') {
@@ -212,15 +194,12 @@ const HighlightEventsCMS = () => {
     let objectUrl;
     if (croppedImageFile) {
       objectUrl = URL.createObjectURL(croppedImageFile);
-      // NOTE: we don't setImageSrc to this because we use it only in rendering via URL.createObjectURL(croppedImageFile)
-      // but we must revoke later
     }
     return () => {
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [croppedImageFile]);
 
-  // submit add/update
   const handleSubmit = async (e) => {
     e.preventDefault();
 
@@ -230,7 +209,6 @@ const HighlightEventsCMS = () => {
     }
 
     const imageToUpload = croppedImageFile || form.image;
-    // format date range for backend to store (same as your existing format)
     const formattedDateRange = `${format(form.date_range.startDate, 'MMM d')} - ${format(form.date_range.endDate, 'MMM d')}`;
 
     const formData = new FormData();
@@ -242,12 +220,14 @@ const HighlightEventsCMS = () => {
 
     try {
       if (editId) {
-        await axios.put(`${API_URL}/${editId}`, formData, {
+        // PUT to /highlight-events/:id
+        await axios.put(`${EVENTS_ENDPOINT}/${editId}`, formData, {
           headers: { 'Content-Type': 'multipart/form-data' },
         });
         toast.success('Event updated successfully');
       } else {
-        await axios.post(API_URL, formData, {
+        // POST to /highlight-events
+        await axios.post(EVENTS_ENDPOINT, formData, {
           headers: { 'Content-Type': 'multipart/form-data' },
         });
         toast.success('Event added successfully');
@@ -256,18 +236,18 @@ const HighlightEventsCMS = () => {
       fetchEvents();
     } catch (err) {
       console.error('Error saving event', err);
-      const msg = err?.response?.data?.message || 'Error saving event';
+      const msg = err?.response?.data?.error || err?.response?.data?.message || 'Error saving event';
       toast.error(msg);
     }
   };
 
-  // delete event
   const handleDelete = async (id) => {
     const confirmed = window.confirm('Are you sure you want to delete this event?');
     if (!confirmed) return;
 
     try {
-      await axios.delete(`${API_URL}/${id}`);
+      // DELETE to /highlight-events/:id
+      await axios.delete(`${EVENTS_ENDPOINT}/${id}`);
       toast.success('Event deleted successfully');
       fetchEvents();
     } catch (err) {
@@ -291,7 +271,7 @@ const HighlightEventsCMS = () => {
               alt={event.title}
               className="highlightcms-event-image"
               onError={(e) => {
-                e.currentTarget.src = ''; // optionally set fallback
+                e.currentTarget.src = '';
               }}
             />
             <h3 className="highlightcms-event-title">{event.title}</h3>
@@ -395,7 +375,6 @@ const HighlightEventsCMS = () => {
                       />
                     </div>
                   ) : (
-                    // show cropped preview
                     <img src={URL.createObjectURL(croppedImageFile)} alt="Cropped" className="highlightcms-preview-image" style={{ maxWidth: '100%', maxHeight: '100%' }} />
                   )
                 ) : (
