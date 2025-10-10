@@ -1,23 +1,25 @@
+// ExperienceCMS.jsx
 import React, { useEffect, useState } from 'react';
 import { toast } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
+import '../styles/components.css';
 
-// ✅ Use .env variable for API and image uploads
-const API_URL = `${import.meta.env.VITE_API_BASE_URL}/api/experiencecms`;
-const UPLOADS_BASE = `${import.meta.env.VITE_API_BASE_URL}/uploads`;
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+const API_ROOT = `${API_BASE_URL}/api/cms/experience`;
+const UPLOADS_BASE = `${API_BASE_URL}/uploads`;
 
 const ExperienceCMS = () => {
   const [cards, setCards] = useState([]);
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState({ title: '', image: null, link: '' });
   const [showForm, setShowForm] = useState(false);
+  const MAX_SLOTS = 6;
 
-  // ✅ Fetch experience cards
   const fetchData = async () => {
     try {
-      const res = await fetch(API_URL);
+      const res = await fetch(API_ROOT);
       const data = await res.json();
-      setCards(data);
+      setCards(Array.isArray(data) ? data : []);
     } catch (error) {
       console.error('Failed to fetch experience cards:', error);
       toast.error('Failed to load experience cards');
@@ -28,35 +30,32 @@ const ExperienceCMS = () => {
     fetchData();
   }, []);
 
-  // ✅ Handle input changes
   const handleChange = (e) => {
     const { name, value, files } = e.target;
     setForm((prev) => ({
       ...prev,
-      [name]: name === 'image' ? files[0] : value,
+      [name]: name === 'image' ? (files && files[0] ? files[0] : null) : value,
     }));
   };
 
-  // ✅ Edit existing card
   const handleEdit = (card) => {
     setEditingId(card.id);
-    setForm({ title: card.title, image: null, link: card.link || '' });
+    setForm({ title: card.title || '', image: null, link: card.link || '' });
     setShowForm(true);
   };
 
-  // ✅ Delete card
   const handleDelete = async (id) => {
     const confirmDelete = window.confirm('Are you sure you want to delete this card?');
     if (!confirmDelete) return;
 
     try {
-      const res = await fetch(`${API_URL}/${id}`, { method: 'DELETE' });
-
+      const res = await fetch(`${API_ROOT}/${id}`, { method: 'DELETE' });
       if (res.ok) {
         toast.success('Card deleted successfully');
         fetchData();
       } else {
-        toast.error('Failed to delete the card');
+        const body = await res.json().catch(() => ({}));
+        toast.error(body.error || 'Failed to delete the card');
       }
     } catch (error) {
       toast.error('Error deleting card');
@@ -64,7 +63,6 @@ const ExperienceCMS = () => {
     }
   };
 
-  // ✅ Submit add/edit form
   const handleSubmit = async (e) => {
     e.preventDefault();
 
@@ -76,6 +74,11 @@ const ExperienceCMS = () => {
       toast.warn('Link is required');
       return;
     }
+    // When adding, image required; when editing, optional
+    if (!editingId && !form.image) {
+      toast.warn('Image is required when adding a card');
+      return;
+    }
 
     const formData = new FormData();
     formData.append('title', form.title);
@@ -83,7 +86,7 @@ const ExperienceCMS = () => {
     if (form.image) formData.append('image', form.image);
 
     const method = editingId ? 'PUT' : 'POST';
-    const endpoint = editingId ? `${API_URL}/${editingId}` : API_URL;
+    const endpoint = editingId ? `${API_ROOT}/${editingId}` : API_ROOT;
 
     try {
       const res = await fetch(endpoint, {
@@ -98,7 +101,8 @@ const ExperienceCMS = () => {
         setForm({ title: '', image: null, link: '' });
         setShowForm(false);
       } else {
-        toast.error('Failed to save the card');
+        const body = await res.json().catch(() => ({}));
+        toast.error(body.error || 'Failed to save the card');
       }
     } catch (error) {
       toast.error('Error saving card');
@@ -118,11 +122,16 @@ const ExperienceCMS = () => {
     setShowForm(false);
   };
 
+  const imgSrc = (card) => {
+    if (!card || !card.image_path) return '';
+    return card.image_path.startsWith('http') ? card.image_path : `${UPLOADS_BASE}/${card.image_path}`;
+  };
+
   return (
     <div className="experiencecms-container">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <h2 className="experiencecms-title">Manage Experience Cards</h2>
-        {!showForm && cards.length < 6 && (
+        {!showForm && cards.length < MAX_SLOTS && (
           <button className="experiencecms-add-btn" onClick={handleAddNew}>
             Add New Card
           </button>
@@ -130,23 +139,21 @@ const ExperienceCMS = () => {
       </div>
 
       <div className="experiencecms-card-list">
-        {[...Array(6)].map((_, i) => {
+        {[...Array(MAX_SLOTS)].map((_, i) => {
           const card = cards[i];
           return card ? (
             <div key={card.id} className="experiencecms-card">
               <img
-                src={`${UPLOADS_BASE}/${card.image_path}`}
+                src={imgSrc(card)}
                 alt={card.title}
                 className="experiencecms-image"
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
               />
               <span className="experiencecms-card-title">{card.title}</span>
               {card.link && (
-                <a
-                  href={card.link}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="experiencecms-link"
-                >
+                <a href={card.link} target="_blank" rel="noreferrer" className="experiencecms-link">
                   Visit Link
                 </a>
               )}
@@ -171,9 +178,8 @@ const ExperienceCMS = () => {
         <div className="experiencecms-modal-overlay">
           <div className="experiencecms-modal">
             <form onSubmit={handleSubmit} className="experiencecms-form">
-              <h3 className="experiencecms-form-title">
-                {editingId ? 'Edit Card' : 'Add New Card'}
-              </h3>
+              <h3 className="experiencecms-form-title">{editingId ? 'Edit Card' : 'Add New Card'}</h3>
+
               <input
                 type="text"
                 name="title"
@@ -183,6 +189,7 @@ const ExperienceCMS = () => {
                 placeholder="Card Title"
                 required
               />
+
               <input
                 type="text"
                 name="link"
@@ -192,23 +199,22 @@ const ExperienceCMS = () => {
                 placeholder="Card Link (https://example.com)"
                 required
               />
+
               <input
                 type="file"
                 name="image"
                 className="experiencecms-input"
                 accept="image/*"
                 onChange={handleChange}
+                // required when adding; optional when editing
                 required={!editingId}
               />
-              <div className="experiencecms-form-actions">
+
+              <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
                 <button type="submit" className="experiencecms-submit-btn">
                   {editingId ? 'Update' : 'Add'}
                 </button>
-                <button
-                  type="button"
-                  onClick={handleCancel}
-                  className="experiencecms-cancel-btn"
-                >
+                <button type="button" onClick={handleCancel} className="experiencecms-cancel-btn">
                   Cancel
                 </button>
               </div>
