@@ -1,3 +1,4 @@
+// cms-service/routes/highlightcms.js
 const express = require('express');
 const router = express.Router();
 const multer = require('multer');
@@ -13,7 +14,7 @@ if (!fs.existsSync(uploadDir)) {
 
 // Sanitize title for filename
 function sanitizeTitle(title) {
-  return title
+  return (title || 'untitled')
     .toLowerCase()
     .trim()
     .replace(/\s+/g, '-')         // replace spaces with dashes
@@ -32,13 +33,28 @@ const storage = multer.diskStorage({
 });
 const upload = multer({ storage });
 
+/**
+ * ROOT
+ * GET /api/cms/highlight
+ * Returns a small informational payload so the mount root doesn't 404.
+ * (This fixes "Cannot GET /api/cms/highlight")
+ */
+router.get('/', (req, res) => {
+  return res.json({
+    ok: true,
+    message: 'Highlight CMS root — use /highlight-events to list events',
+    routes: ['/highlight-events', '/highlight-events/:id']
+  });
+});
+
 // GET all events
 router.get('/highlight-events', async (req, res) => {
   try {
     const pool = await getPool();
-    const [results] = await pool.query('SELECT * FROM highlight_events');
+    const [results] = await pool.query('SELECT * FROM highlight_events ORDER BY id DESC');
     res.json(results);
   } catch (err) {
+    console.error('[GET highlight-events ERROR]', err);
     res.status(500).json({ error: err.message });
   }
 });
@@ -56,6 +72,7 @@ router.post('/highlight-events', upload.single('image'), async (req, res) => {
     );
     res.status(201).json({ message: 'Event created', id: result.insertId });
   } catch (err) {
+    console.error('[POST highlight-events ERROR]', err);
     res.status(500).json({ error: err.message });
   }
 });
@@ -69,8 +86,9 @@ router.put('/highlight-events/:id', upload.single('image'), async (req, res) => 
   try {
     const pool = await getPool();
 
-    // Get existing image filename
-    const [[event]] = await pool.query('SELECT image_url FROM highlight_events WHERE id=?', [id]);
+    // Get existing image filename (safer destructuring)
+    const [rows] = await pool.query('SELECT image_url FROM highlight_events WHERE id=? LIMIT 1', [id]);
+    const event = rows && rows.length ? rows[0] : null;
     const oldImage = event?.image_url;
 
     let query = 'UPDATE highlight_events SET title=?, description=?, date_range=?, link=?';
@@ -81,10 +99,13 @@ router.put('/highlight-events/:id', upload.single('image'), async (req, res) => 
       params.push(newImage);
 
       // Delete old image file (if it exists)
-      if (oldImage && fs.existsSync(path.join(uploadDir, oldImage))) {
-        fs.unlink(path.join(uploadDir, oldImage), err => {
-          if (err) console.error('[DELETE IMAGE ERROR]', err);
-        });
+      if (oldImage) {
+        const oldPath = path.join(uploadDir, oldImage);
+        if (fs.existsSync(oldPath)) {
+          fs.unlink(oldPath, err => {
+            if (err) console.error('[DELETE IMAGE ERROR]', err);
+          });
+        }
       }
     }
 
@@ -94,6 +115,7 @@ router.put('/highlight-events/:id', upload.single('image'), async (req, res) => 
     await pool.query(query, params);
     res.json({ message: 'Event updated' });
   } catch (err) {
+    console.error('[PUT highlight-events ERROR]', err);
     res.status(500).json({ error: err.message });
   }
 });
@@ -106,7 +128,8 @@ router.delete('/highlight-events/:id', async (req, res) => {
     const pool = await getPool();
 
     // Get image filename
-    const [[event]] = await pool.query('SELECT image_url FROM highlight_events WHERE id=?', [id]);
+    const [rows] = await pool.query('SELECT image_url FROM highlight_events WHERE id=? LIMIT 1', [id]);
+    const event = rows && rows.length ? rows[0] : null;
     const imageFile = event?.image_url;
 
     // Delete from DB
@@ -124,6 +147,7 @@ router.delete('/highlight-events/:id', async (req, res) => {
 
     res.json({ message: 'Event and image deleted' });
   } catch (err) {
+    console.error('[DELETE highlight-events ERROR]', err);
     res.status(500).json({ error: err.message });
   }
 });
