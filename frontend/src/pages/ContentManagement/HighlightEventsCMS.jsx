@@ -10,7 +10,7 @@ import 'react-date-range/dist/styles.css';
 import 'react-date-range/dist/theme/default.css';
 import 'react-toastify/dist/ReactToastify.css';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3003';
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
 
 // NOTE: I set API_URL to match your server mounting at /api/cms/highlight
 // Adjust if your backend exposes a different path.

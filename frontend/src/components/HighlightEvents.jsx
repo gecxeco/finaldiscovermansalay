@@ -8,7 +8,7 @@ import 'swiper/css/effect-coverflow';
 import { format } from 'date-fns';
 import axios from 'axios';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3003';
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
 // Match your CMS server mounting from server.js (/api/cms/highlight)
 const API_URL = `${API_BASE_URL}/api/cms/highlight`;
 const UPLOADS_BASE = `${API_BASE_URL}/uploads/highlightevents/`;
