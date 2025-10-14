@@ -3,22 +3,33 @@ import axios from 'axios';
 import Navbar from '../../components/Navbar';
 import './styles/Restaurants.css';
 
-const API_URL = 'http://localhost:5000/api/destinations';
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+const ENDPOINT = API_BASE ? `${API_BASE}/api/destinations` : '/api/destinations';
+
+const buildImageSrc = (imagePath) => {
+  if (!imagePath) return '/images/fallback.jpg';
+  if (imagePath.startsWith('http://') || imagePath.startsWith('https://')) return imagePath;
+  return API_BASE ? `${API_BASE}${imagePath}` : imagePath;
+};
 
 const Restaurants = () => {
   const [restaurants, setRestaurants] = useState([]);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const fetchRestaurants = async () => {
+      setLoading(true);
       try {
-        const res = await axios.get(API_URL);
-        const filtered = res.data.filter(dest => dest.category === 'Restaurants');
+        const res = await axios.get(ENDPOINT);
+        const all = Array.isArray(res.data) ? res.data : [];
+        const filtered = all.filter((dest) => dest?.category === 'Restaurants');
         setRestaurants(filtered);
       } catch (err) {
         console.error('Error fetching restaurants:', err);
+      } finally {
+        setLoading(false);
       }
     };
-
     fetchRestaurants();
   }, []);
 
@@ -39,13 +50,17 @@ const Restaurants = () => {
 
       <div className="restaurants-section">
         <div className="restaurants-grid">
-          {restaurants.length > 0 ? (
+          {loading ? (
+            <p>Loading restaurants...</p>
+          ) : restaurants.length > 0 ? (
             restaurants.map((restaurant) => (
               <div key={restaurant.id} className="restaurants-card">
                 <img
-                  src={`http://localhost:5000${restaurant.image}`}
-                  alt={restaurant.name}
+                  src={buildImageSrc(restaurant.image)}
+                  alt={restaurant.name || 'Restaurant'}
                   className="restaurants-img"
+                  loading="lazy"
+                  onError={(e) => { e.currentTarget.src = '/images/fallback.jpg'; }}
                 />
                 <div className="restaurants-content">
                   <h3 className="restaurants-name">{restaurant.name}</h3>
