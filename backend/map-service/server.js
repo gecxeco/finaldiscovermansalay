@@ -1,8 +1,9 @@
-// backend/map-service/index.js
+// map-service/index.js
 const express = require('express');
 const path = require('path');
 const cors = require('cors');
-const { getPool } = require('../config/db'); // adjust path as needed
+const fs = require('fs');
+const { getPool } = require('../config/db'); // adjust path if needed
 
 const app = express();
 
@@ -11,12 +12,87 @@ app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// Serve uploaded images (ensure this path exists in repo structure)
-app.use('/uploads/touristspotsmap', express.static(path.join(__dirname, '../uploads/touristspotsmap')));
+// Simple request logger
+app.use((req, res, next) => {
+  console.info(`${new Date().toISOString()} - ${req.method} ${req.originalUrl}`);
+  next();
+});
+
+// Determine uploads root consistently (same logic used in router)
+const candidateBaseFolders = [
+  path.join(__dirname, '..', 'uploads'),        // map-service/uploads
+  path.join(__dirname, '..', '..', 'uploads'), // repo root /uploads
+  path.join(process.cwd(), 'uploads'),          // CWD/uploads
+];
+
+let baseUploads = candidateBaseFolders.find(p => {
+  try { return fs.existsSync(p) && fs.statSync(p).isDirectory(); }
+  catch (e) { return false; }
+});
+
+if (!baseUploads) {
+  baseUploads = path.join(__dirname, '..', '..', 'uploads');
+  try {
+    fs.mkdirSync(baseUploads, { recursive: true });
+    console.info(`Created uploads root at ${baseUploads}`);
+  } catch (err) {
+    console.warn(`Could not create uploads root at ${baseUploads}:`, err.message);
+  }
+}
+
+const touristSpotsDir = path.join(baseUploads, 'touristspotsmap');
+if (!fs.existsSync(touristSpotsDir)) {
+  try {
+    fs.mkdirSync(touristSpotsDir, { recursive: true });
+    console.info(`Created touristspotsmap folder at ${touristSpotsDir}`);
+  } catch (err) {
+    console.warn(`Could not create touristspotsmap folder at ${touristSpotsDir}:`, err.message);
+  }
+}
+
+// Serve uploaded images at /uploads/touristspotsmap
+app.use(
+  '/uploads/touristspotsmap',
+  express.static(touristSpotsDir, {
+    extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif'],
+    setHeaders: (res, filePath) => {
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+    },
+  })
+);
+
+// Debug endpoints to help verify file placement
+app.get('/debug/list-uploads', (req, res) => {
+  try {
+    const files = fs.readdirSync(touristSpotsDir, { withFileTypes: true })
+      .map(d => ({ name: d.name, isDir: d.isDirectory() }));
+    res.json({ uploadsRoot: baseUploads, touristSpotsDir, filesCount: files.length, files: files.slice(0, 200) });
+  } catch (err) {
+    res.status(500).json({ error: 'Could not list uploads', message: err.message });
+  }
+});
+
+app.get('/debug/check-file', (req, res) => {
+  const p = req.query.path;
+  if (!p) return res.status(400).json({ ok: false, error: 'Provide ?path=filename.jpg' });
+
+  // sanitize
+  const safe = path.basename(p);
+  const filePath = path.join(touristSpotsDir, safe);
+  const exists = fs.existsSync(filePath);
+  let size = null;
+  try { if (exists) size = fs.statSync(filePath).size; } catch (e) {}
+  res.json({ requested: p, safe, filePath, exists, size });
+});
 
 // Routes
-const touristSpotsRoutes = require('./routes/touristSpots');
-app.use('/map/touristspots', touristSpotsRoutes);
+try {
+  const touristSpotsRoutes = require('./routes/touristSpots');
+  app.use('/map/touristspots', touristSpotsRoutes);
+  console.info('✅ touristSpots routes mounted at /map/touristspots');
+} catch (err) {
+  console.warn('⚠️ Skipping touristSpots routes:', err.message);
+}
 
 // Health check
 app.get('/api/health', async (req, res) => {
@@ -29,10 +105,10 @@ app.get('/api/health', async (req, res) => {
   }
 });
 
-// Error handler
+// Generic error handler
 app.use((err, req, res, next) => {
-  console.error(err.stack);
-  res.status(500).json({ error: 'Something went wrong!' });
+  console.error(err.stack || err);
+  res.status(500).json({ error: 'Something went wrong!', message: err.message });
 });
 
 // Start server

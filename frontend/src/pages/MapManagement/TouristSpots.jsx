@@ -3,18 +3,25 @@ import api from '../../utils/api';
 import { toast } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 
+const API_BASE = import.meta.env.VITE_API_BASE_URL || ''; // set this in your Railway/frontend env
+
 const TouristSpots = () => {
   const [spots, setSpots] = useState([]);
   const [editingSpot, setEditingSpot] = useState(null);
   const [adding, setAdding] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const fetchSpots = async () => {
+    setLoading(true);
     try {
       const res = await api.get('/map/touristspots');
-      setSpots(res.data);
+      setSpots(res.data || []);
     } catch (err) {
       console.error('Failed to fetch spots', err);
       toast.error('Failed to fetch tourist spots');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -23,26 +30,33 @@ const TouristSpots = () => {
   }, []);
 
   const handleAdd = async (formData) => {
+    setSaving(true);
     try {
       await api.post('/map/touristspots', formData);
       toast.success('Spot added successfully!');
       setAdding(false);
-      fetchSpots();
+      await fetchSpots();
     } catch (err) {
-      toast.error('Failed to add spot. Check console.');
       console.error(err);
+      toast.error('Failed to add spot. Check console.');
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleEdit = async (formData) => {
+    if (!editingSpot) return;
+    setSaving(true);
     try {
       await api.put(`/map/touristspots/${editingSpot.id}`, formData);
       toast.success('Spot updated successfully!');
       setEditingSpot(null);
-      fetchSpots();
+      await fetchSpots();
     } catch (err) {
-      toast.error('Failed to update spot. Check console.');
       console.error(err);
+      toast.error('Failed to update spot. Check console.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -52,17 +66,33 @@ const TouristSpots = () => {
     try {
       await api.delete(`/map/touristspots/${id}`);
       toast.success('Spot deleted');
-      fetchSpots();
+      await fetchSpots();
     } catch (err) {
-      toast.error('Failed to delete spot');
       console.error(err);
+      toast.error('Failed to delete spot');
     }
+  };
+
+  const getSpotImageUrl = (spot) => {
+    // Prefer explicit image_url from backend if present
+    if (spot.image_url) return spot.image_url + `?t=${Date.now()}`;
+
+    // otherwise build from API base + uploads path (encode filename)
+    if (spot.image) {
+      const filename = encodeURIComponent(spot.image);
+      // ensure API_BASE has protocol+host (e.g. https://backend...); if not, api util may proxy
+      if (API_BASE) return `${API_BASE.replace(/\/$/, '')}/uploads/touristspotsmap/${filename}?t=${Date.now()}`;
+      // fallback to relative path (useful for local dev when frontend proxies)
+      return `/uploads/touristspotsmap/${filename}?t=${Date.now()}`;
+    }
+
+    return '/images/fallback.jpg';
   };
 
   const TouristSpotForm = ({ onSubmit, initialData = {}, onCancel }) => {
     const [name, setName] = useState(initialData.name || '');
-    const [lat, setLat] = useState(initialData.lat || '');
-    const [lng, setLng] = useState(initialData.lng || '');
+    const [lat, setLat] = useState(initialData.lat ?? '');
+    const [lng, setLng] = useState(initialData.lng ?? '');
     const [category, setCategory] = useState(initialData.category || '');
     const [image, setImage] = useState(null);
 
@@ -125,8 +155,12 @@ const TouristSpots = () => {
               onChange={(e) => setImage(e.target.files[0])}
             />
             <div className="touristspot-form-actions">
-              <button type="submit" className="touristspot-submit-btn">Save</button>
-              <button type="button" onClick={onCancel} className="touristspot-cancel-btn">Cancel</button>
+              <button type="submit" className="touristspot-submit-btn" disabled={saving}>
+                {saving ? 'Saving...' : 'Save'}
+              </button>
+              <button type="button" onClick={onCancel} className="touristspot-cancel-btn" disabled={saving}>
+                Cancel
+              </button>
             </div>
           </form>
         </div>
@@ -155,25 +189,30 @@ const TouristSpots = () => {
         />
       )}
 
-      <div className="touristspot-card-grid">
-        {spots.map((spot) => (
-          <div key={spot.id} className="touristspot-card">
-            <img
-              src={`http://localhost:3004/uploads/touristspotsmap/${encodeURIComponent(spot.image)}`}
-              alt={spot.name}
-              className="touristspot-card-image"
-            />
-            <h4>{spot.name}</h4>
-            <p><strong>Lat:</strong> {spot.lat}</p>
-            <p><strong>Lng:</strong> {spot.lng}</p>
-            <p><strong>Category:</strong> {spot.category}</p>
-            <div className="touristspot-card-actions">
-              <button className="experiencecms-edit-btn" onClick={() => setEditingSpot(spot)}>Edit</button>
-              <button className="experiencecms-delete-btn" onClick={() => handleDelete(spot.id)}>Delete</button>
+      {loading ? (
+        <div>Loading tourist spots...</div>
+      ) : (
+        <div className="touristspot-card-grid">
+          {spots.map((spot) => (
+            <div key={spot.id} className="touristspot-card">
+              <img
+                src={getSpotImageUrl(spot)}
+                alt={spot.name}
+                className="touristspot-card-image"
+                onError={(e) => { e.currentTarget.src = '/images/fallback.jpg'; }}
+              />
+              <h4>{spot.name}</h4>
+              <p><strong>Lat:</strong> {spot.lat}</p>
+              <p><strong>Lng:</strong> {spot.lng}</p>
+              <p><strong>Category:</strong> {spot.category}</p>
+              <div className="touristspot-card-actions">
+                <button className="experiencecms-edit-btn" onClick={() => setEditingSpot(spot)}>Edit</button>
+                <button className="experiencecms-delete-btn" onClick={() => handleDelete(spot.id)}>Delete</button>
+              </div>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 };
