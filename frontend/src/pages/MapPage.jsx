@@ -12,12 +12,15 @@ import axios from 'axios';
 import myLocationIcon from '../assets/icons/location.jpg';
 import '../styles/pages.css';
 
+// Ensure default marker icons are correct (keep external URLs)
 delete L.Icon.Default.prototype._getIconUrl;
 L.Icon.Default.mergeOptions({
   iconRetinaUrl: 'https://unpkg.com/leaflet@1.7.1/dist/images/marker-icon-2x.png',
   iconUrl: 'https://unpkg.com/leaflet@1.7.1/dist/images/marker-icon.png',
   shadowUrl: 'https://unpkg.com/leaflet@1.7.1/dist/images/marker-shadow.png',
 });
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL ? import.meta.env.VITE_API_BASE_URL.replace(/\/$/, '') : '';
 
 const FlyToUser = ({ location, trigger, setTrigger }) => {
   const map = useMap();
@@ -60,6 +63,7 @@ const MapPage = () => {
   const [routeTo, setRouteTo] = useState(null);
   const [flyToUser, setFlyToUser] = useState(false);
   const [touristSpots, setTouristSpots] = useState([]);
+  const [loading, setLoading] = useState(false);
 
   const mapCenter = [12.5269, 121.4380];
 
@@ -77,15 +81,43 @@ const MapPage = () => {
   // Fetch tourist spots from backend
   useEffect(() => {
     const fetchSpots = async () => {
+      setLoading(true);
       try {
-        const res = await axios.get('http://localhost:3004/map/touristspots'); // Adjust base URL as needed
-        setTouristSpots(res.data);
+        const url = API_BASE ? `${API_BASE}/map/touristspots` : '/map/touristspots';
+        const res = await axios.get(url);
+        setTouristSpots(res.data || []);
       } catch (error) {
         console.error('Failed to fetch tourist spots:', error);
+      } finally {
+        setLoading(false);
       }
     };
     fetchSpots();
   }, []);
+
+  const getSpotImageUrl = (spot) => {
+    // prefer image_url provided by backend
+    if (spot.image_url) return `${spot.image_url}?t=${Date.now()}`;
+
+    if (spot.image) {
+      const filename = encodeURIComponent(spot.image);
+      if (API_BASE) return `${API_BASE}/uploads/touristspotsmap/${filename}?t=${Date.now()}`;
+      return `/uploads/touristspotsmap/${filename}?t=${Date.now()}`;
+    }
+
+    return null; // no image
+  };
+
+  const createImageIcon = (imgUrl) => {
+    if (!imgUrl) return null;
+    return L.icon({
+      iconUrl: imgUrl,
+      iconSize: [36, 36],
+      iconAnchor: [18, 36],
+      popupAnchor: [0, -36],
+      className: 'custom-circle-icon',
+    });
+  };
 
   return (
     <div className="map-page-container">
@@ -135,23 +167,41 @@ const MapPage = () => {
             }
           />
 
-          {touristSpots.map((spot, i) => (
-            <Marker
-              key={i}
-              position={[spot.lat, spot.lng]}
-              icon={L.icon({
-                iconUrl: `/uploads/touristspotsmap/${spot.image}`,
-                iconSize: [30, 30],
-                className: 'custom-circle-icon',
-              })}
-            >
-              <Popup>
-                {spot.name}
-                <br />
-                <button onClick={() => setRouteTo([spot.lat, spot.lng])}>Get Directions</button>
-              </Popup>
-            </Marker>
-          ))}
+          {!loading && touristSpots.map((spot, i) => {
+            const imgUrl = getSpotImageUrl(spot);
+            let markerIcon = null;
+            try {
+              markerIcon = createImageIcon(imgUrl);
+            } catch (err) {
+              console.warn('Failed to create image icon for spot', spot.id, err);
+              markerIcon = null;
+            }
+
+            return (
+              <Marker
+                key={spot.id ?? i}
+                position={[spot.lat, spot.lng]}
+                icon={markerIcon || new L.Icon.Default()}
+              >
+                <Popup>
+                  <div style={{ minWidth: 180 }}>
+                    <strong>{spot.name}</strong>
+                    <br />
+                    <small><strong>Category:</strong> {spot.category}</small>
+                    <br />
+                    <div style={{ marginTop: 8 }}>
+                      <button
+                        onClick={() => setRouteTo([spot.lat, spot.lng])}
+                        style={{ cursor: 'pointer' }}
+                      >
+                        Get Directions
+                      </button>
+                    </div>
+                  </div>
+                </Popup>
+              </Marker>
+            );
+          })}
 
           {userLocation && (
             <Marker
