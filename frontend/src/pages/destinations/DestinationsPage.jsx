@@ -1,3 +1,4 @@
+// src/pages/DestinationsPage.jsx
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Navbar from '../../components/Navbar';
@@ -19,7 +20,18 @@ const CATEGORY_LABELS = {
 
 // Utility to sanitize class names for Swiper buttons
 const toSafeClassName = (str) =>
-  str.replace(/ & /g, '-and-').replace(/\s+/g, '-');
+  String(str || '').replace(/ & /g, '-and-').replace(/\s+/g, '-').toLowerCase();
+
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+const ENDPOINT = API_BASE ? `${API_BASE}/api/destinations` : '/api/destinations';
+
+// Builds an image src from a backend-provided path or absolute URL
+const buildImageSrc = (imagePath) => {
+  if (!imagePath) return '/images/fallback.jpg';
+  if (imagePath.startsWith('http://') || imagePath.startsWith('https://')) return imagePath;
+  // imagePath may already include a leading slash like '/uploads/...'
+  return API_BASE ? `${API_BASE}${imagePath}` : imagePath;
+};
 
 const DestinationsPage = () => {
   const [destinations, setDestinations] = useState([]);
@@ -27,8 +39,8 @@ const DestinationsPage = () => {
   useEffect(() => {
     const fetchDestinations = async () => {
       try {
-        const res = await axios.get('http://localhost:5000/api/destinations');
-        setDestinations(res.data);
+        const res = await axios.get(ENDPOINT);
+        setDestinations(res.data || []);
       } catch (err) {
         console.error('Failed to load destinations:', err);
       }
@@ -38,10 +50,8 @@ const DestinationsPage = () => {
   }, []);
 
   const groupedByCategory = destinations.reduce((groups, dest) => {
-    const category = dest.category;
-    if (!groups[category]) {
-      groups[category] = [];
-    }
+    const category = dest?.category || 'Uncategorized';
+    if (!groups[category]) groups[category] = [];
     groups[category].push(dest);
     return groups;
   }, {});
@@ -73,6 +83,7 @@ const DestinationsPage = () => {
               <button
                 className={`custom-swiper-button-prev-${safeClass}`}
                 aria-label="Previous Slide"
+                type="button"
               >
                 &#10094;
               </button>
@@ -91,11 +102,31 @@ const DestinationsPage = () => {
                 }}
                 modules={[Navigation]}
                 className="destinations-swiper"
+                // prevent swiper from crashing if nav elements are not immediately available:
+                onSwiper={(swiper) => {
+                  // try to update navigation if available
+                  try {
+                    swiper.params.navigation.nextEl = `.custom-swiper-button-next-${safeClass}`;
+                    swiper.params.navigation.prevEl = `.custom-swiper-button-prev-${safeClass}`;
+                    if (swiper.navigation && typeof swiper.navigation.update === 'function') {
+                      swiper.navigation.update();
+                    }
+                  } catch (err) {
+                    // log but don't throw
+                    /// eslint-disable-next-line no-console
+                    console.warn('Swiper navigation init warning:', err);
+                  }
+                }}
               >
                 {items.map((dest) => (
-                  <SwiperSlide key={dest.id}>
+                  <SwiperSlide key={dest.id ?? `${key}-${Math.random()}`}>
                     <div className="destination-card">
-                      <img src={dest.image} alt={dest.name} className="destination-img" />
+                      <img
+                        src={buildImageSrc(dest.image)}
+                        alt={dest.name || 'Destination'}
+                        className="destination-img"
+                        onError={(e) => { e.currentTarget.src = '/images/fallback.jpg'; }}
+                      />
                       <div className="destination-name">{dest.name}</div>
                     </div>
                   </SwiperSlide>
@@ -105,6 +136,7 @@ const DestinationsPage = () => {
               <button
                 className={`custom-swiper-button-next-${safeClass}`}
                 aria-label="Next Slide"
+                type="button"
               >
                 &#10095;
               </button>
@@ -112,7 +144,7 @@ const DestinationsPage = () => {
 
             <div className="view-all-wrapper">
               <Link
-                to={`/destinations/${safeClass.toLowerCase()}`}
+                to={`/destinations/${safeClass}`}
                 className="view-all-button"
               >
                 View all {label}
