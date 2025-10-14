@@ -4,6 +4,7 @@ import {
 } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
+import 'leaflet-routing-machine'; // <-- must import JS so L.Routing is available
 import 'leaflet-routing-machine/dist/leaflet-routing-machine.css';
 
 import { useNavigate } from 'react-router-dom';
@@ -191,8 +192,14 @@ const MapPage = () => {
                     <br />
                     <div style={{ marginTop: 8 }}>
                       <button
-                        onClick={() => setRouteTo([spot.lat, spot.lng])}
-                        style={{ cursor: 'pointer' }}
+                        onClick={() => {
+  if (typeof spot.lat !== 'number' || typeof spot.lng !== 'number') {
+    console.warn('Invalid coordinates for spot', spot);
+    return;
+  }
+  setRouteTo([spot.lat, spot.lng]);
+}}
+
                       >
                         Get Directions
                       </button>
