@@ -156,13 +156,16 @@ try {
 }
 
 // Map service
+// Map service
 try {
   const mapRoutes = require("./map-service/routes/touristSpots");
-  app.use("/api/map", mapRoutes);
-  console.log("✅ Map service loaded");
+  // Mount at same path your frontend originally called:
+  app.use("/map/touristspots", mapRoutes);
+  console.log("✅ Map service loaded at /map/touristspots");
 } catch (err) {
-  console.warn("⚠️ Skipping map-service routes:", err.message);
+  console.warn("⚠️ Skipping map-service routes:", err && err.stack ? err.stack : err.message);
 }
+
 
 // Search filtering service
 try {
@@ -197,6 +200,19 @@ app.get("/", (req, res) => {
       "/api/user",
     ],
   });
+});
+
+
+// Health check for gateway + DB
+app.get("/api/health", async (req, res) => {
+  try {
+    const pool = await getPool();
+    await pool.query("SELECT 1");
+    res.status(200).json({ status: "ok", db: "connected" });
+  } catch (err) {
+    console.error("Healthcheck DB error:", err);
+    res.status(500).json({ status: "error", db: "unavailable", message: err.message });
+  }
 });
 
 // 404 handler for unknown API routes (after mounts)
