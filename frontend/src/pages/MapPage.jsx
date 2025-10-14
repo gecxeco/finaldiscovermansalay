@@ -4,8 +4,9 @@ import {
 } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
-import 'leaflet-routing-machine'; // <-- must import JS so L.Routing is available
+import 'leaflet-routing-machine/dist/leaflet-routing-machine.js';
 import 'leaflet-routing-machine/dist/leaflet-routing-machine.css';
+
 
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
