@@ -1,17 +1,14 @@
-// map-service/routes/touristSpots.js
 const express = require('express');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
-const { getPool } = require('../../config/db'); // adjust if your path differs
-
+const { getPool } = require('../../config/db');
 const router = express.Router();
 
-// Determine uploads directory robustly (try a few common locations)
 const candidateBaseFolders = [
-  path.join(__dirname, '..', '..', 'uploads'), // repo root /uploads
-  path.join(__dirname, '..', 'uploads'),       // map-service/uploads
-  path.join(process.cwd(), 'uploads'),         // CWD/uploads
+  path.join(__dirname, '..', '..', 'uploads'),
+  path.join(__dirname, '..', 'uploads'),
+  path.join(process.cwd(), 'uploads'),
 ];
 
 let baseUploads = candidateBaseFolders.find(p => {
@@ -19,98 +16,85 @@ let baseUploads = candidateBaseFolders.find(p => {
   catch (e) { return false; }
 });
 
-// If none found, create the first candidate (repo-root relative)
 if (!baseUploads) {
   baseUploads = path.join(__dirname, '..', '..', 'uploads');
-  try {
-    fs.mkdirSync(baseUploads, { recursive: true });
-    console.info(`Created uploads root at ${baseUploads}`);
-  } catch (err) {
-    console.warn(`Could not create uploads root at ${baseUploads}:`, err.message);
-  }
+  fs.mkdirSync(baseUploads, { recursive: true });
 }
 
 const uploadDir = path.join(baseUploads, 'touristspotsmap');
+fs.mkdirSync(uploadDir, { recursive: true });
 
-// ensure the specific folder exists
-if (!fs.existsSync(uploadDir)) {
-  try {
-    fs.mkdirSync(uploadDir, { recursive: true });
-    console.info(`Created touristspotsmap folder at ${uploadDir}`);
-  } catch (err) {
-    console.error(`Failed to create upload directory ${uploadDir}:`, err.message);
-  }
-}
-
-// multer storage configuration
+// multer storage & limits
 const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    // ensure destination exists (defensive)
-    try {
-      if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
-      cb(null, uploadDir);
-    } catch (err) {
-      cb(err);
-    }
-  },
+  destination: (req, file, cb) => cb(null, uploadDir),
   filename: (req, file, cb) => {
     const ext = path.extname(file.originalname) || '';
-    const safeBase = Date.now() + '-' + Math.round(Math.random() * 1e9);
-    cb(null, safeBase + ext);
-  },
+    const name = `${Date.now()}-${Math.round(Math.random()*1e9)}${ext}`;
+    cb(null, name);
+  }
 });
-const upload = multer({ storage });
 
-// ----- Routes -----
+const upload = multer({
+  storage,
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    if (/^image\/(jpeg|png|webp|gif)$/i.test(file.mimetype)) cb(null, true);
+    else cb(new Error('Only image files are allowed.'));
+  }
+});
 
-// GET all tourist spots
+// helper to generate absolute image URL
+function makeImageUrl(req, filename) {
+  const base = process.env.MAP_SERVICE_BASE_URL || `${req.protocol}://${req.get('host')}`;
+  return filename ? `${base.replace(/\/$/, '')}/uploads/touristspotsmap/${encodeURIComponent(filename)}` : null;
+}
+
+// GET
 router.get('/', async (req, res) => {
   try {
     const pool = await getPool();
     const [rows] = await pool.query('SELECT * FROM tourist_spots ORDER BY id DESC');
-    // Convert filenames to public URLs if needed (frontend expects API_BASE + /uploads/top_destinations/...)
-    const host = process.env.MAP_SERVICE_BASE_URL || `${req.protocol}://${req.get('host')}`;
-    const mapped = rows.map(r => ({
-      ...r,
-      image_url: r.image ? `${host}/uploads/touristspotsmap/${r.image}` : null,
-    }));
+    const mapped = rows.map(r => ({ ...r, image_url: makeImageUrl(req, r.image) }));
     res.json(mapped);
   } catch (err) {
     console.error('Error fetching tourist spots:', err);
-    res.status(500).json({ error: 'Error fetching tourist spots' });
+    res.status(500).json({ error: 'Error fetching tourist spots', message: err.message });
   }
 });
 
-// ADD a new tourist spot
+// ADD
 router.post('/', upload.single('image'), async (req, res) => {
   try {
     const { name, lat, lng, category } = req.body;
-    const image = req.file?.filename;
+    const image = req.file?.filename || null;
 
-    if (!name || !lat || !lng || !image || !category) {
-      // if multer failed to provide file, also remove any partial file entry
-      return res.status(400).json({ error: 'All fields (name, lat, lng, image, category) are required.' });
+    if (!name || !lat || !lng || !category) {
+      return res.status(400).json({ error: 'Fields name, lat, lng, category are required.' });
     }
 
     const pool = await getPool();
-    await pool.query(
+    const [result] = await pool.query(
       'INSERT INTO tourist_spots (name, lat, lng, category, image) VALUES (?, ?, ?, ?, ?)',
       [name, parseFloat(lat), parseFloat(lng), category, image]
     );
 
-    res.status(201).json({ message: 'Tourist spot added successfully.', image });
+    res.status(201).json({ message: 'Tourist spot added successfully.', id: result.insertId, image });
   } catch (err) {
     console.error('Error adding spot:', err);
-    res.status(500).json({ error: 'Internal server error.' });
+    res.status(500).json({ error: 'Internal server error.', message: err.message });
   }
 });
 
-// UPDATE an existing tourist spot
+// UPDATE
 router.put('/:id', upload.single('image'), async (req, res) => {
   try {
     const { id } = req.params;
     const { name, lat, lng, category } = req.body;
-    const image = req.file?.filename;
+    const image = req.file?.filename || null;
+
+    if (!name || !lat || !lng || !category) {
+      return res.status(400).json({ error: 'Fields name, lat, lng, category are required.' });
+    }
 
     const pool = await getPool();
     const [rows] = await pool.query('SELECT image FROM tourist_spots WHERE id = ?', [id]);
@@ -119,51 +103,40 @@ router.put('/:id', upload.single('image'), async (req, res) => {
     const oldImage = rows[0].image;
     if (image && oldImage) {
       const oldPath = path.join(uploadDir, oldImage);
-      try {
-        if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
-      } catch (err) {
-        console.warn(`Failed to delete old image ${oldPath}:`, err.message);
-      }
+      try { if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath); } catch (e) { console.warn('Failed delete old image:', e.message); }
     }
 
     await pool.query(
-      `UPDATE tourist_spots
-       SET name = ?, lat = ?, lng = ?, category = ?, image = COALESCE(?, image)
-       WHERE id = ?`,
+      `UPDATE tourist_spots SET name=?, lat=?, lng=?, category=?, image=COALESCE(?, image) WHERE id=?`,
       [name, parseFloat(lat), parseFloat(lng), category, image, id]
     );
 
     res.json({ message: 'Tourist spot updated successfully.', image });
   } catch (err) {
     console.error('Error updating spot:', err);
-    res.status(500).json({ error: 'Internal server error.' });
+    res.status(500).json({ error: 'Internal server error.', message: err.message });
   }
 });
 
-// DELETE a tourist spot
+// DELETE
 router.delete('/:id', async (req, res) => {
   try {
     const { id } = req.params;
     const pool = await getPool();
-
     const [rows] = await pool.query('SELECT image FROM tourist_spots WHERE id = ?', [id]);
     if (rows.length === 0) return res.status(404).json({ error: 'Not found' });
 
     const filename = rows[0].image;
     if (filename) {
       const filePath = path.join(uploadDir, filename);
-      try {
-        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-      } catch (err) {
-        console.warn(`Failed to delete file ${filePath}:`, err.message);
-      }
+      try { if (fs.existsSync(filePath)) fs.unlinkSync(filePath); } catch (err) { console.warn('Failed to delete file', err.message); }
     }
 
     await pool.query('DELETE FROM tourist_spots WHERE id = ?', [id]);
     res.json({ message: 'Tourist spot deleted.' });
   } catch (err) {
     console.error('Error deleting tourist spot:', err);
-    res.status(500).json({ error: 'Error deleting tourist spot' });
+    res.status(500).json({ error: 'Error deleting tourist spot', message: err.message });
   }
 });
 
