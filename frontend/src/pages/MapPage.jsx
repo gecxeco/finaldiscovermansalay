@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   MapContainer, TileLayer, Marker, Popup, ZoomControl, useMap,
 } from 'react-leaflet';
@@ -7,14 +7,13 @@ import L from 'leaflet';
 import 'leaflet-routing-machine/dist/leaflet-routing-machine.js';
 import 'leaflet-routing-machine/dist/leaflet-routing-machine.css';
 
-
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 
 import myLocationIcon from '../assets/icons/location.jpg';
 import '../styles/pages.css';
 
-// Ensure default marker icons are correct (keep external URLs)
+// Fix marker icons
 delete L.Icon.Default.prototype._getIconUrl;
 L.Icon.Default.mergeOptions({
   iconRetinaUrl: 'https://unpkg.com/leaflet@1.7.1/dist/images/marker-icon-2x.png',
@@ -22,7 +21,9 @@ L.Icon.Default.mergeOptions({
   shadowUrl: 'https://unpkg.com/leaflet@1.7.1/dist/images/marker-shadow.png',
 });
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL ? import.meta.env.VITE_API_BASE_URL.replace(/\/$/, '') : '';
+const API_BASE = import.meta.env.VITE_API_BASE_URL
+  ? import.meta.env.VITE_API_BASE_URL.replace(/\/$/, '')
+  : '';
 
 const FlyToUser = ({ location, trigger, setTrigger }) => {
   const map = useMap();
@@ -37,22 +38,95 @@ const FlyToUser = ({ location, trigger, setTrigger }) => {
   return null;
 };
 
+// Routing component
 const Routing = ({ origin, destination }) => {
   const map = useMap();
 
   useEffect(() => {
-    if (!origin || !destination) return;
+    if (!destination) return;
 
-    const control = L.Routing.control({
-      waypoints: [L.latLng(origin[0], origin[1]), L.latLng(destination[0], destination[1])],
-      show: false,
-      addWaypoints: false,
-      draggableWaypoints: false,
-      routeWhileDragging: false,
-      createMarker: () => null,
-    }).addTo(map);
+    const to = [Number(destination[0]), Number(destination[1])];
+    const from = origin ? [Number(origin[0]), Number(origin[1])] : null;
 
-    return () => map.removeControl(control);
+    if (!L || !L.Routing || !L.Routing.control) {
+      console.warn('⚠️ Leaflet Routing Machine missing — drawing fallback polyline.');
+      const start = from || [map.getCenter().lat, map.getCenter().lng];
+      const pl = L.polyline([start, to], { color: 'blue', weight: 4, opacity: 0.8 }).addTo(map);
+      try {
+        map.fitBounds(pl.getBounds(), { padding: [60, 60] });
+      } catch (err) {
+        console.warn('fitBounds error:', err);
+      }
+      return () => {
+        try {
+          if (pl && map.removeLayer) map.removeLayer(pl);
+        } catch (err) {
+          console.warn('Cleanup error:', err);
+        }
+      };
+    }
+
+    let control;
+    try {
+      const router = L.Routing.osrmv1({
+        serviceUrl: 'https://router.project-osrm.org/route/v1',
+      });
+
+      control = L.Routing.control({
+        router,
+        waypoints: [
+          L.latLng(from ? from[0] : map.getCenter().lat, from ? from[1] : map.getCenter().lng),
+          L.latLng(to[0], to[1]),
+        ],
+        show: false,
+        addWaypoints: false,
+        draggableWaypoints: false,
+        routeWhileDragging: false,
+        createMarker: () => null,
+      }).addTo(map);
+    } catch (err) {
+      console.error('Routing control creation failed:', err);
+      const start = from || [map.getCenter().lat, map.getCenter().lng];
+      const pl = L.polyline([start, to], { color: 'blue', weight: 4, opacity: 0.8 }).addTo(map);
+      try {
+        map.fitBounds(pl.getBounds(), { padding: [60, 60] });
+      } catch (fitErr) {
+        console.warn('fitBounds error:', fitErr);
+      }
+      return () => {
+        try {
+          if (pl && map.removeLayer) map.removeLayer(pl);
+        } catch (cleanErr) {
+          console.warn('Cleanup error:', cleanErr);
+        }
+      };
+    }
+
+    const onRoutesFound = (e) => {
+      try {
+        const routes = e?.routes || control?.getRoutes?.();
+        if (routes && routes.length) {
+          const bounds = routes[0].bounds;
+          if (bounds) map.fitBounds(bounds, { padding: [60, 60] });
+        }
+      } catch (err) {
+        console.warn('onRoutesFound error:', err);
+      }
+    };
+
+    try {
+      control.on?.('routesfound', onRoutesFound);
+    } catch (err) {
+      console.warn('Control event binding failed:', err);
+    }
+
+    return () => {
+      try {
+        if (control && map.removeControl) map.removeControl(control);
+      } catch (err) {
+        console.warn('Routing cleanup failed:', err);
+      }
+    };
   }, [origin, destination, map]);
 
   return null;
@@ -69,18 +143,18 @@ const MapPage = () => {
 
   const mapCenter = [12.5269, 121.4380];
 
-  // Get user geolocation
+  // Geolocation
   useEffect(() => {
     if (!navigator.geolocation) return;
     const watchId = navigator.geolocation.watchPosition(
       (pos) => setUserLocation([pos.coords.latitude, pos.coords.longitude]),
       (err) => console.warn('Geolocation error:', err),
-      { enableHighAccuracy: true, maximumAge: 2000, timeout: 10000 }
+      { enableHighAccuracy: true, maximumAge: 2000, timeout: 10000 },
     );
     return () => navigator.geolocation.clearWatch(watchId);
   }, []);
 
-  // Fetch tourist spots from backend
+  // Fetch tourist spots
   useEffect(() => {
     const fetchSpots = async () => {
       setLoading(true);
@@ -98,16 +172,14 @@ const MapPage = () => {
   }, []);
 
   const getSpotImageUrl = (spot) => {
-    // prefer image_url provided by backend
     if (spot.image_url) return `${spot.image_url}?t=${Date.now()}`;
-
     if (spot.image) {
       const filename = encodeURIComponent(spot.image);
-      if (API_BASE) return `${API_BASE}/uploads/touristspotsmap/${filename}?t=${Date.now()}`;
-      return `/uploads/touristspotsmap/${filename}?t=${Date.now()}`;
+      return API_BASE
+        ? `${API_BASE}/uploads/touristspotsmap/${filename}?t=${Date.now()}`
+        : `/uploads/touristspotsmap/${filename}?t=${Date.now()}`;
     }
-
-    return null; // no image
+    return null;
   };
 
   const createImageIcon = (imgUrl) => {
@@ -144,18 +216,27 @@ const MapPage = () => {
         )}
       </div>
 
+      {!userLocation && (
+        <div style={{
+          padding: '6px 12px',
+          background: '#fff7cc',
+          color: '#794c00',
+          margin: '8px 12px',
+          borderRadius: 6,
+        }}>
+          ⚠️ Geolocation not available — using default map center.
+        </div>
+      )}
+
       <div className="map-container">
         <MapContainer center={mapCenter} zoom={11} zoomControl={false} className="leaflet-map">
           <ZoomControl position="bottomright" />
-
           {flyToUser && userLocation && (
             <FlyToUser location={userLocation} trigger={flyToUser} setTrigger={setFlyToUser} />
           )}
-
-          {routeTo && userLocation && (
-            <Routing origin={userLocation} destination={routeTo} />
+          {routeTo && (
+            <Routing origin={userLocation || mapCenter} destination={routeTo} />
           )}
-
           <TileLayer
             url={
               isSatellite
@@ -175,37 +256,29 @@ const MapPage = () => {
             try {
               markerIcon = createImageIcon(imgUrl);
             } catch (err) {
-              console.warn('Failed to create image icon for spot', spot.id, err);
-              markerIcon = null;
+              console.warn('Failed to create marker icon:', err);
             }
+
+            const lat = Number(spot.lat);
+            const lng = Number(spot.lng);
 
             return (
               <Marker
                 key={spot.id ?? i}
-                position={[spot.lat, spot.lng]}
+                position={[lat, lng]}
                 icon={markerIcon || new L.Icon.Default()}
               >
                 <Popup>
-                  <div style={{ minWidth: 180 }}>
-                    <strong>{spot.name}</strong>
-                    <br />
-                    <small><strong>Category:</strong> {spot.category}</small>
-                    <br />
-                    <div style={{ marginTop: 8 }}>
-                      <button
-                        onClick={() => {
-  if (typeof spot.lat !== 'number' || typeof spot.lng !== 'number') {
-    console.warn('Invalid coordinates for spot', spot);
-    return;
-  }
-  setRouteTo([spot.lat, spot.lng]);
-}}
-
-                      >
-                        Get Directions
-                      </button>
-                    </div>
-                  </div>
+                  <strong>{spot.name}</strong>
+                  <br />
+                  <small><strong>Category:</strong> {spot.category}</small>
+                  <br />
+                  <button
+                    onClick={() => setRouteTo([lat, lng])}
+                    style={{ marginTop: 6 }}
+                  >
+                    Get Directions
+                  </button>
                 </Popup>
               </Marker>
             );
@@ -230,7 +303,6 @@ const MapPage = () => {
           <button
             className="my-location-icon-button"
             onClick={() => setFlyToUser(true)}
-            title="Show My Location"
           >
             <img src={myLocationIcon} alt="My Location" />
           </button>
